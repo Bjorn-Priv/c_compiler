@@ -204,8 +204,8 @@ class Lexer {
 
   private:
     struct Input { //input buffers
-      std::vector<char> buffer;
-      std::vector<size_t> physLines;
+      std::vector<char> buffer{};
+      std::vector<size_t> physLines{};
 
       const char* base{nullptr};
       const char* ptr{nullptr};
@@ -214,7 +214,27 @@ class Lexer {
       size_t logLines{0};
       bool atLinesStart{true};
 
-      std::string filePath;
+      std::string filePath{""};
+
+      Input() = default;
+
+      ~Input() = default;
+  
+      Input(const Input& other) : buffer(other.buffer), physLines(other.physLines), base(other.base),
+                                  ptr(other.ptr), currIndex(other.currIndex), logLines(other.logLines),
+                                  atLinesStart(other.atLinesStart), filePath(other.filePath) {};
+  
+      Input& operator=(const Input& other) {
+        this->buffer = other.buffer;
+        this->physLines = other.physLines;
+        this->base = other.base;
+        this->ptr = other.ptr;
+        this->currIndex = other.currIndex;
+        this->logLines= other.logLines;
+        this->atLinesStart = other.atLinesStart;
+        this->filePath = other.filePath;
+        return *this;
+      }
     };
 
     struct Macros { //macro logic
@@ -227,14 +247,33 @@ class Lexer {
       bool parentActive; //is the enclosing IF active?
       bool thisActive; //is this branch active?
       bool branchTaken; //has a branch in this chain been taken?
+
+      Ifstate() = default;
+
+      Ifstate(bool nparentActive, bool nthisActive, bool nbranchTaken) : parentActive(nparentActive), 
+                                      thisActive(nthisActive), 
+                                      branchTaken(nbranchTaken) {};
+
+      ~Ifstate() = default;
+  
+      Ifstate(const Ifstate& other) : parentActive(other.parentActive), 
+                                      thisActive(other.thisActive), 
+                                      branchTaken(other.branchTaken) {};
+  
+      Ifstate& operator=(const Ifstate& other) {
+        this->parentActive = other.parentActive;
+        this->thisActive = other.thisActive;
+        this->branchTaken = other.branchTaken;
+        return *this;
+      }
     };
 
-    std::vector<Input> inputs;
+    std::vector<Input*> inputs;
     std::vector<Token> tokenlist;
     stringArena& identifiers;
     std::vector<std::filesystem::path> dirs;
     std::unordered_map<std::string_view, Macros> macros;
-    std::vector<Ifstate> states;
+    std::vector<Ifstate*> states;
 
     //normal lexer
     Token LexerC();
@@ -325,31 +364,32 @@ class Lexer {
 /*-------------------------- functions used by both --------------------------------------*/
     //gets physical line of a token for warnings and errors
     inline size_t getPhysicalLine(size_t offset) {
-      Input& in = inputs.back();
-      if (in.physLines.size() == 0) return in.logLines;
-      const size_t* data = in.physLines.data();
-      const size_t size = in.physLines.size()-1;
+      Input* in = inputs.back();
+      if (in->physLines.size() == 0) return in->logLines;
+      const size_t* data = in->physLines.data();
+      const size_t size = in->physLines.size()-1;
 
-      while (in.currIndex < size && data[in.currIndex] < offset) //check amount of \\n
-        in.currIndex++; //while
-      return in.logLines+in.currIndex;
+      while (in->currIndex < size && data[in->currIndex] < offset) //check amount of \\n
+        in->currIndex++; //while
+      return in->logLines+in->currIndex;
     } //getPhysicalLine
 
 /*-------------------------- functions used by LexerPP --------------------------------------*/
     //helperfunctions
     Token LexIdentLiteralPP() noexcept;
-    inline void skipLine(Input& in) {
-      while (*in.ptr && *in.ptr != '\n') in.ptr++; //while
-      if (*in.ptr == '\n') {
-        in.logLines++;
-        in.ptr++;
+    inline void skipLine() {
+      Input* in = inputs.back();
+      while (*in->ptr && *in->ptr != '\n') in->ptr++; //while
+      if (*in->ptr == '\n') {
+        in->logLines++;
+        in->ptr++;
       }
     };
-    void HandleInclude(Input& in);
-    void HandleDefine(Input& in);
-    void HandleUndefine(Input& in);
-    void HandleIfdef(Input& in);
-    void HandleIfndef(Input& in);
+    void HandleInclude();
+    void HandleDefine();
+    void HandleUndefine();
+    void HandleIfdef();
+    void HandleIfndef();
 
 
     bool EvalPPIfExp(std::vector<Token>& expr) {
@@ -357,20 +397,21 @@ class Lexer {
     } //TODO
 
     //skip inactive block after #if statement
-    inline void skipInactive(Input& in) {
-      while (*in.ptr) { //while not end of file
-        while (*in.ptr && *in.ptr != '\n') //skip all non endlines
-          in.ptr++; //while
+    inline void skipInactive() {
+      Input* in = inputs.back();
+      while (*in->ptr) { //while not end of file
+        while (*in->ptr && *in->ptr != '\n') //skip all non endlines
+          in->ptr++; //while
 
-        if (*in.ptr == '\n') { //skip endline
-          in.logLines++;
-          in.ptr++;
+        if (*in->ptr == '\n') { //skip endline
+          in->logLines++;
+          in->ptr++;
         }
 
-        while (*in.ptr == ' ' || *in.ptr == '\t') //while normal whitespace
-          in.ptr++; //while
+        while (*in->ptr == ' ' || *in->ptr == '\t') //while normal whitespace
+          in->ptr++; //while
 
-        if (*in.ptr == '#') { //if hash return else continue skipping
+        if (*in->ptr == '#') { //if hash return else continue skipping
           return;
         }
       } //while
@@ -378,13 +419,14 @@ class Lexer {
 
     //Lexes macro replacement into a token vector
     //returns token vector
-    inline std::vector<Token> LexReplace(Input& in) {
+    inline std::vector<Token> LexReplace() {
+      Input* in = inputs.back();
       std::vector<Token> replacement;
       Token tok;
       while (true) {
-        while (LexWhite(*in.ptr)) { //skip whitespace
-          if (*in.ptr == '\n' || !in.ptr) return replacement;
-          in.ptr++;
+        while (LexWhite(*in->ptr)) { //skip whitespace
+          if (*in->ptr == '\n' || !in->ptr) return replacement;
+          in->ptr++;
         } //while
         tok = LexerC();
         replacement.emplace_back(tok);
@@ -394,15 +436,15 @@ class Lexer {
     //appends Std header into input buffer
     inline void appendSTDHeader(const std::string& target) {
       std::filesystem::path temp;
-      std::cerr << target << "\n";
-      for (const auto& dir : dirs) { //all directories
-        temp = dir / target;
+      for (size_t i = 0; i < dirs.size(); i++) { //all directories
+        std::cerr << dirs[i] << "\n";
+        temp = dirs[i] / target;
         if (addFile(temp.string())) return;
       } //for
       std::cerr << "Include file not found: " 
                 << target 
                 << "\nLine: "
-                <<  getPhysicalLine(inputs.back().ptr-inputs.back().base)
+                <<  getPhysicalLine(inputs.back()->ptr-inputs.back()->base)
                 << "\n\n";
       return;
     } //appendSTDHeader
@@ -410,8 +452,8 @@ class Lexer {
     //appends user defined header into input buffer
     //falls back onto regular libraries
     inline void appendCUSHeader(const std::string& target) {
-      Input& in = inputs.back();
-      std::filesystem::path dir = std::filesystem::path(in.filePath).parent_path();
+      Input* in = inputs.back();
+      std::filesystem::path dir = std::filesystem::path(in->filePath).parent_path();
 
       std::filesystem::path file = dir / target; 
       if (addFile(file.string())) return;
@@ -422,15 +464,12 @@ class Lexer {
     //append file code, while skipping over escaped newlines
     //returns true upon succes 
     //returns false upon failure
-    bool addFile(const std::string& target) {
+    bool addFile(std::string target) {
       std::ifstream file(target);
-
       if(!file.is_open()) return false;
-
-      inputs.emplace_back();
-      Input& in = inputs.back();
-      in.buffer.reserve(4096);
-      in.filePath = target;
+      Input* in = new Input;
+      in->buffer.reserve(4096);
+      in->filePath = target;
       char chunk[4096]; //chunk size
       bool backslash{false};
 
@@ -445,11 +484,11 @@ class Lexer {
 
           if (backslash) {
             if (c == '\n') {
-              in.physLines.push_back(in.buffer.size());
+              in->physLines.push_back(in->buffer.size());
               backslash = false;
               continue;
             } else {
-              in.buffer.push_back('\\');
+              in->buffer.push_back('\\');
               backslash = false;
             }
           }
@@ -457,15 +496,15 @@ class Lexer {
           if (c == '\\') {
             backslash = true;
           } else {
-            in.buffer.push_back(c);
+            in->buffer.push_back(c);
           }
         } //for
       } //while
-
-      if (backslash) in.buffer.push_back('\\');
-      in.buffer.push_back('\0');
-      in.ptr = in.buffer.data();
-      in.base = in.ptr;
+      if (backslash) in->buffer.push_back('\\');
+      in->buffer.push_back('\0');
+      in->ptr = in->buffer.data();
+      in->base = in->ptr;
+      inputs.push_back(in);
       file.close();
       return true;
     } //addFile
